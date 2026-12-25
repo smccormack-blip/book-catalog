@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3b2a1e">
+<title>Family Book Finder</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span>
+    <div><h1>Family Book Finder</h1><p id="stats">Where is that book?</p></div>
+  </div>
+  <button id="lockBtn" class="ghost" hidden>Lock</button>
+</header>
+
+<main>
+  <section id="gate" class="card gate">
+    <h2>Enter the family code</h2>
+    <p>This catalog is private. Type the family code to unlock it on this device.</p>
+    <form id="gateForm">
+      <input id="codeInput" type="text" autocomplete="off" autocapitalize="none"
+             spellcheck="false" placeholder="family code" aria-label="Family code">
+      <button type="submit">Unlock</button>
+    </form>
+    <p id="gateError" class="error" role="alert" hidden>That code didn't work — check it and try again.</p>
+  </section>
+
+  <section id="app" hidden>
+    <nav class="tabs" role="tablist">
+      <button data-view="search" class="tab active" role="tab">Search</button>
+      <button data-view="browse" class="tab" role="tab">Browse shelves</button>
+      <button data-view="plan" class="tab" role="tab">Floor plan</button>
+    </nav>
+
+    <div id="view-search" class="view">
+      <input id="searchInput" type="search" placeholder="Search title or author…"
+             aria-label="Search title or author" autocomplete="off">
+      <select id="roomFilter" aria-label="Filter by room"></select>
+      <p id="resultCount" class="muted"></p>
+      <div id="results"></div>
+    </div>
+
+    <div id="view-browse" class="view" hidden>
+      <div id="pinList"></div>
+      <div id="pinBooks"></div>
+    </div>
+
+    <div id="view-plan" class="view" hidden>
+      <div class="plan-toggle">
+        <button data-floor="main" class="floorBtn active">Main Floor</button>
+        <button data-floor="up" class="floorBtn">Upstairs</button>
+      </div>
+      <div id="planWrap"></div>
+      <p id="planCaption" class="muted">Schematic only — not to scale. Tap a pin to see what's there.</p>
+      <div id="planBooks"></div>
+    </div>
+  </section>
+</main>
+<footer><p class="muted small">Catalog snapshot from Dec 2026 · books move, shelves mostly don't</p></footer>
+<script src="app.js"></script>
+</body>
+</html>
