@@ -202,16 +202,25 @@ document.querySelectorAll('.floorBtn').forEach(b => b.addEventListener('click', 
 function renderPlan() {
   if (!DATA) return;
   const plan = DATA.plans[currentFloor];
-  const rooms = plan.rooms.map(([label, x, y, w, h]) =>
-    `<rect class="room-rect" x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5"/>
-     <text class="room-label" x="${x + w / 2}" y="${y + 5}">${esc(label)}</text>`).join('');
+  const rooms = plan.rooms.map(([label, points, lx, ly, rot, kind]) => {
+    let hatch = '';
+    if (kind === 'stairs') { // tread lines across the stair polygon's bbox
+      const pts = points.split(' ').map(s => s.split(',').map(Number));
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      for (let y = y0 + 6; y < y1 - 2; y += 6)
+        hatch += `<line class="stair-tread" x1="${x0 + 1}" y1="${y}" x2="${x1 - 1}" y2="${y}"/>`;
+    }
+    return `<polygon class="room-rect" points="${points}"/>${hatch}
+     <text class="room-label" x="${lx}" y="${ly}"${rot ? ` transform="rotate(${rot} ${lx} ${ly})"` : ''}>${esc(label)}</text>`;
+  }).join('');
   const pins = DATA.pins.filter(p => p.floor === currentFloor).map(p =>
     `<g class="pin${p.id === highlightPin ? ' highlight' : ''}" data-pin="${p.id}" tabindex="0"
         role="button" aria-label="${esc(p.room)} ${esc(p.furniture)}">
-       <circle cx="${p.x}" cy="${p.y}" r="3.1"/><text x="${p.x}" y="${p.y + 1.05}">${p.count > 99 ? '99+' : p.count}</text>
+       <circle cx="${p.x}" cy="${p.y}" r="3.6"/><text x="${p.x}" y="${p.y + 1.2}">${p.count > 99 ? '99+' : p.count}</text>
      </g>`).join('');
   $('#planWrap').innerHTML =
-    `<svg viewBox="0 0 100 72" role="img" aria-label="${esc(plan.label)} schematic floor plan">${rooms}${pins}</svg>`;
+    `<svg viewBox="0 0 ${plan.w || 100} ${plan.h || 72}" role="img" aria-label="${esc(plan.label)} schematic floor plan">${rooms}${pins}</svg>`;
   $('#planWrap').querySelectorAll('.pin').forEach(g => {
     const go = () => {
       const target = selectedBook && selectedBook.p === g.dataset.pin ? selectedBook : null;
