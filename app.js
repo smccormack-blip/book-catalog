@@ -2,6 +2,7 @@
 const $ = s => document.querySelector(s);
 let DATA = null, pinById = {}, currentFloor = 'main', highlightPin = null;
 let selectedBook = null, lastView = 'search';
+let cur = null; // current in-app history state (see navigation below)
 
 const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const esc = s => (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,11 +23,14 @@ async function unlock(code, remember) {
   pinById = Object.fromEntries(DATA.pins.map(p => [p.id, p]));
   DATA.books.forEach((b, i) => b.i = i);
   if (remember) localStorage.setItem('fbf-code', code.trim().toLowerCase());
-  $('#gate').hidden = true; $('#app').hidden = false; $('#lockBtn').hidden = false;
+  $('#gate').hidden = true; $('#app').hidden = false;
   $('#stats').textContent =
     `${DATA.total.toLocaleString()} books cataloged · ${DATA.pins.length} shelves & stacks` +
     (DATA.unreadable ? ` · ${DATA.unreadable} spines too thin to read` : '');
-  buildRoomFilter(); buildPinList(); renderPlan(); runSearch();
+  buildRoomFilter(); buildPinList();
+  cur = baseState({ d: 0 });
+  history.replaceState(cur, '', '#search');
+  applyState(cur);
 }
 
 $('#gateForm').addEventListener('submit', async e => {
@@ -35,20 +39,84 @@ $('#gateForm').addEventListener('submit', async e => {
   try { await unlock($('#codeInput').value, true); }
   catch { $('#gateError').hidden = false; }
 });
-$('#lockBtn').addEventListener('click', () => {
-  localStorage.removeItem('fbf-code'); location.reload();
-});
 const saved = localStorage.getItem('fbf-code');
 if (saved) unlock(saved, false).catch(() => localStorage.removeItem('fbf-code'));
 
+// --- navigation: every in-app view gets a history entry, so browser /
+// Android gesture back steps through the app and only exits at the root ---
+function baseState(over) {
+  return Object.assign({ fbf: 1, view: 'search', tab: 'search', floor: currentFloor,
+    pin: highlightPin, book: selectedBook ? selectedBook.i : null,
+    q: $('#searchInput').value, room: $('#roomFilter').value, d: 0 }, over || {});
+}
+const stateKey = s => { const { d, ...rest } = s; return JSON.stringify(rest); };
+function navigate(over) {
+  if (!DATA) return;
+  const next = baseState(over);
+  if (cur && stateKey(next) === stateKey(cur)) { applyState(cur); return; }
+  next.d = (cur ? cur.d : 0) + 1;
+  cur = next;
+  history.pushState(next, '', '#' + next.view);
+  applyState(next);
+}
+function replaceCur(over) {
+  if (!cur) return;
+  cur = Object.assign({}, cur, over);
+  history.replaceState(cur, '', '#' + cur.view);
+}
+window.addEventListener('popstate', e => {
+  if (!DATA) return;
+  if (e.state && e.state.fbf) { cur = e.state; applyState(cur, { fromHistory: true }); }
+  else { // an entry from before unlock: treat as the app root, don't exit
+    cur = baseState({ view: 'search', tab: 'search', pin: null, book: null, d: 0 });
+    history.replaceState(cur, '', '#search');
+    applyState(cur, { fromHistory: true });
+  }
+});
+function applyState(s, opts) {
+  opts = opts || {};
+  selectedBook = s.book != null ? DATA.books[s.book] : null;
+  highlightPin = s.pin;
+  currentFloor = s.floor || 'main';
+  lastView = s.tab || 'search';
+  document.querySelectorAll('.tab').forEach(x =>
+    x.classList.toggle('active', x.dataset.view === lastView));
+  document.querySelectorAll('.floorBtn').forEach(x =>
+    x.classList.toggle('active', x.dataset.floor === currentFloor));
+  document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== 'view-' + s.view);
+  if (s.view === 'search') {
+    if ($('#searchInput').value !== (s.q || '')) $('#searchInput').value = s.q || '';
+    $('#roomFilter').value = s.room || '';
+    runSearch();
+  } else if (s.view === 'plan') {
+    renderPlan();
+    if (selectedBook && highlightPin && selectedBook.p === highlightPin) {
+      $('#planCaption').textContent =
+        `${selectedBook.t} is at the blinking pin — tap it to see the shelf.`;
+      $('#planBooks').innerHTML =
+        `<h3>${esc(pinById[highlightPin].room)} — ${esc(pinById[highlightPin].furniture)}</h3>`;
+      if (!opts.fromHistory)
+        $('#planWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      $('#planCaption').textContent =
+        'Schematic only — not to scale. Tap a pin to see what\'s there.';
+      $('#planBooks').innerHTML = '';
+    }
+  } else if (s.view === 'shelf') {
+    showShelf(s.pin, selectedBook && selectedBook.p === s.pin ? selectedBook : null);
+  }
+  if (!opts.fromHistory && s.view !== 'shelf' && s.view !== 'plan')
+    window.scrollTo({ top: 0 });
+}
+
 // --- tabs ---
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
-  document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== 'view-' + t.dataset.view);
-  lastView = t.dataset.view;
-  if (t.dataset.view === 'plan') renderPlan();
+  const v = t.dataset.view;
+  if (cur && cur.view === v) return;
+  navigate(v === 'plan'
+    ? { view: v, tab: v, pin: null, book: null }
+    : { view: v, tab: v });
 }));
-function showView(name) { document.querySelector(`.tab[data-view="${name}"]`).click(); }
 
 // --- search ---
 function buildRoomFilter() {
@@ -80,25 +148,26 @@ function runSearch() {
   $('#results').innerHTML = (q || room) ? shown.map(bookCard).join('') : '';
   wireBookButtons($('#results'));
 }
-$('#searchInput').addEventListener('input', runSearch);
-$('#roomFilter').addEventListener('change', runSearch);
+let qTimer = null;
+$('#searchInput').addEventListener('input', () => {
+  runSearch();
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => replaceCur({ q: $('#searchInput').value }), 300);
+});
+$('#roomFilter').addEventListener('change', () => {
+  runSearch();
+  replaceCur({ room: $('#roomFilter').value, q: $('#searchInput').value });
+});
 function wireBookButtons(root) {
   root.querySelectorAll('.show-plan').forEach(btn => btn.addEventListener('click', () => {
-    selectedBook = DATA.books[+btn.dataset.book];
-    highlightPin = btn.dataset.pin;
-    currentFloor = pinById[highlightPin].floor;
-    document.querySelectorAll('.floorBtn').forEach(x =>
-      x.classList.toggle('active', x.dataset.floor === currentFloor));
-    showView('plan');
-    $('#planCaption').textContent =
-      `${selectedBook.t} is at the blinking pin — tap it to see the shelf.`;
-    $('#planBooks').innerHTML =
-      `<h3>${esc(pinById[highlightPin].room)} — ${esc(pinById[highlightPin].furniture)}</h3>`;
-    $('#planWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const b = DATA.books[+btn.dataset.book];
+    navigate({ view: 'plan', tab: 'plan', pin: btn.dataset.pin, book: b.i,
+               floor: pinById[btn.dataset.pin].floor });
   }));
   root.querySelectorAll('.show-shelf').forEach(btn => btn.addEventListener('click', () => {
-    selectedBook = DATA.books[+btn.dataset.book];
-    showShelf(selectedBook.p, selectedBook);
+    const b = DATA.books[+btn.dataset.book];
+    navigate({ view: 'shelf', tab: cur ? cur.tab : 'search', pin: b.p, book: b.i,
+               floor: pinById[b.p].floor });
   }));
 }
 
@@ -112,7 +181,9 @@ function buildPinList() {
     `<h3>${esc(DATA.plans.main.label)}</h3>` + byFloor('main').map(card).join('') +
     `<h3>${esc(DATA.plans.up.label)}</h3>` + byFloor('up').map(card).join('');
   $('#pinList').querySelectorAll('.pin-card').forEach(c =>
-    c.addEventListener('click', () => { selectedBook = null; showShelf(c.dataset.pin, null); }));
+    c.addEventListener('click', () =>
+      navigate({ view: 'shelf', tab: 'browse', pin: c.dataset.pin, book: null,
+                 floor: pinById[c.dataset.pin].floor })));
 }
 function showPinBooks(pinId, target) {
   const p = pinById[pinId];
@@ -125,9 +196,8 @@ function showPinBooks(pinId, target) {
 
 // --- floor plan ---
 document.querySelectorAll('.floorBtn').forEach(b => b.addEventListener('click', () => {
-  currentFloor = b.dataset.floor;
-  document.querySelectorAll('.floorBtn').forEach(x => x.classList.toggle('active', x === b));
-  renderPlan();
+  if (cur && cur.view === 'plan' && cur.floor === b.dataset.floor) return;
+  navigate({ view: 'plan', tab: 'plan', floor: b.dataset.floor, pin: null, book: null });
 }));
 function renderPlan() {
   if (!DATA) return;
@@ -143,8 +213,11 @@ function renderPlan() {
   $('#planWrap').innerHTML =
     `<svg viewBox="0 0 100 72" role="img" aria-label="${esc(plan.label)} schematic floor plan">${rooms}${pins}</svg>`;
   $('#planWrap').querySelectorAll('.pin').forEach(g => {
-    const go = () => { highlightPin = g.dataset.pin;
-      showShelf(g.dataset.pin, selectedBook && selectedBook.p === g.dataset.pin ? selectedBook : null); };
+    const go = () => {
+      const target = selectedBook && selectedBook.p === g.dataset.pin ? selectedBook : null;
+      navigate({ view: 'shelf', tab: 'plan', pin: g.dataset.pin,
+                 book: target ? target.i : null, floor: currentFloor });
+    };
     g.addEventListener('click', go);
     g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
@@ -155,7 +228,10 @@ const SPINE_COLORS = ['#8a4b2a','#6d5138','#a05c33','#7a3b2e','#5d6b4f','#4f6172
   '#96762f','#713f57','#3f5a54','#b07a45','#845ec2','#2e6f6a'];
 const spineColor = t => SPINE_COLORS[[...t].reduce((a, c) => a + c.charCodeAt(0), 0) % SPINE_COLORS.length];
 
-$('#shelfBack').addEventListener('click', () => showView(lastView));
+$('#shelfBack').addEventListener('click', () => {
+  if (cur && cur.d > 0) history.back();
+  else navigate({ view: lastView, tab: lastView, pin: null, book: null });
+});
 
 function showShelf(pinId, target) {
   const p = pinById[pinId];
